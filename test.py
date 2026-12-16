@@ -8,25 +8,46 @@ import json
 import math
 from pathlib import Path
 import shutil
+import sys
 import numpy as np
 from clip import CLIP
 
 
 class Test:
-    def __init__(self, full_gallery=False):
-        self.model = CLIP()
+    def __init__(self, full_gallery=False, weights=None):
         self.root = Path(__file__).resolve().parent
         self.project = self.root.parent
-        with (self.root / 'demo_data/cases.json').open(encoding='utf-8') as f:
+        self.demo_root = self.root / 'demo_data'
+        self.gallery_path = self.project / 'openclip_teacher/runs/current/gallery.npz'
+        self.sources_path = self.project / 'datasets/sources.csv'
+        cases_path = self.demo_root / 'cases.json'
+        reference_path = self.demo_root / 'reference.npz'
+        missing_demo = [p for p in (cases_path, reference_path) if not p.is_file()]
+        if missing_demo:
+            raise FileNotFoundError(
+                'demo data not found: ' + ', '.join(str(p) for p in missing_demo) +
+                '\ndemo_data/ is versioned with this repository; restore it with '
+                '"git checkout -- demo_data" or rebuild it with "python demo_data/rebuild.py".')
+        if full_gallery:
+            missing_gallery = [p for p in (self.sources_path, self.gallery_path) if not p.is_file()]
+            if missing_gallery:
+                raise FileNotFoundError(
+                    '--full-gallery needs the external 20,000-candidate dataset, which is not '
+                    'distributed with this repository. Missing:\n  ' +
+                    '\n  '.join(str(p) for p in missing_gallery) +
+                    '\nUse the default demo gallery (python test.py --check), or prepare the '
+                    'dataset as described in README "Optional: full 20,000-candidate gallery".')
+        self.model = CLIP(weights)
+        with cases_path.open(encoding='utf-8') as f:
             self.demo = json.load(f)
         self.gallery = self.demo['gallery']
-        # Every demo feature is calculated by the student's/answer's own encoder.
-        self.images = np.concatenate([self.model.encode_image(self.root / 'demo_data' / row['image']) for row in self.gallery])
+        # Every demo feature is calculated by the model's own NumPy encoder.
+        self.images = np.concatenate([self.model.encode_image(self.demo_root / row['image']) for row in self.gallery])
         self.texts = self.model.encode_text([row['text'] for row in self.gallery])
         self.demo_images = self.images
         self.demo_texts = self.texts
         if full_gallery:
-            with (self.project / 'datasets/sources.csv').open(encoding='utf-8-sig', newline='') as f:
+            with self.sources_path.open(encoding='utf-8-sig', newline='') as f:
                 sources = list(csv.DictReader(f))
             self.gallery = []
             for row in sources:
@@ -34,12 +55,12 @@ class Test:
                 headline = ' '.join(html.unescape(row['headline']).split())
                 self.gallery.append(dict(article_id=row['article_id'], image=row['image_path'],
                                          caption=caption, headline=headline, text=caption + ' ' + headline, url=row['url']))
-            with np.load(self.project / 'openclip_teacher/runs/current/gallery.npz', allow_pickle=False) as data:
+            with np.load(self.gallery_path, allow_pickle=False) as data:
                 self.images = data['image_embeddings']
                 self.texts = data['text_embeddings']
             self.image_root = self.project / 'datasets'
         else:
-            self.image_root = self.root / 'demo_data'
+            self.image_root = self.demo_root
 
     def text_to_image(self, text, top_k=1):
         scores = self.model.similarity(self.images, self.model.encode_text(text))[:, 0]
@@ -97,7 +118,7 @@ class Test:
     def run(self):
         images, texts = self.demo_images, self.demo_texts
         records = self.demo['gallery']
-        with np.load(self.root / 'demo_data/reference.npz', allow_pickle=False) as reference:
+        with np.load(self.demo_root / 'reference.npz', allow_pickle=False) as reference:
             np.testing.assert_array_equal(self.model.preprocess_text([row['text'] for row in records]), reference['tokens'])
             np.testing.assert_allclose(images, reference['image_embeddings'], rtol=5e-4, atol=5e-5)
             np.testing.assert_allclose(texts, reference['text_embeddings'], rtol=5e-4, atol=5e-5)
@@ -121,7 +142,8 @@ def main():
     parser = argparse.ArgumentParser(description='Fine-tuned NumPy OpenCLIP image/text retrieval')
     parser.add_argument('--text', help='Any text query')
     parser.add_argument('--image', type=Path, help='Any local image query')
-    parser.add_argument('--full-gallery', action='store_true', help='Search 20000 candidates; restore datasets first')
+    parser.add_argument('--weights', type=Path, help='Path to openclip.npz (default: ./openclip.npz or $OPENCLIP_WEIGHTS)')
+    parser.add_argument('--full-gallery', action='store_true', help='Search 20000 candidates; needs external dataset artifacts, see README')
     parser.add_argument('--output', type=Path, help='Export retrieved images and captions')
     parser.add_argument('--interactive', action='store_true')
     parser.add_argument('--check', action='store_true', help='Run reference and ten-case numerical checks')
@@ -129,7 +151,7 @@ def main():
     interactive = args.interactive or (not args.check and args.text is None and args.image is None)
     if interactive:
         print('正在加载模型和图片库……', flush=True)
-    lab = Test(args.full_gallery)
+    lab = Test(args.full_gallery, weights=args.weights)
     for kind, query in (('text', args.text), ('image', args.image)):
         if query is not None:
             results = lab.text_to_image(query) if kind == 'text' else lab.image_to_text(query)
@@ -145,6 +167,6 @@ def main():
 if __name__ == '__main__':
     try:
         main()
-    except NotImplementedError as exc:
-        print('Complete the indicated step, then run test.py again:', exc)
-        raise SystemExit(2)
+    except FileNotFoundError as exc:
+        print(f'错误: {exc}', file=sys.stderr)
+        raise SystemExit(1)

@@ -23,6 +23,11 @@ class TextEncoder:
 
     def __call__(self, tokens):
         """TODO-07: Pool the EOT text token and return unit vectors; [B,512]."""
+        tokens = np.asarray(tokens)
+        if tokens.ndim != 2 or tokens.shape[1] != self.position.shape[0]:
+            raise ValueError(
+                f'tokens must be a 2-D [B,{self.position.shape[0]}] integer array, got shape {tokens.shape}; '
+                'use PreprocessText.encode to build it.')
         # Step 1: Look up word vectors and add positions; [B,77,512]. (provided)
         x = self.embed(tokens)
 
@@ -37,11 +42,18 @@ class TextEncoder:
         # Step 4: Locate the first EOT=49407 token for each sample; [B]. [TODO-07]
         # EOT is the largest token ID; a basic loop also handles EOT inside user text.
         eot_positions = []
-        for row in tokens:
-            for position in range(len(row)):
-                if row[position] == 49407:
-                    eot_positions.append(position)
+        for row_index, row in enumerate(tokens):
+            position = None
+            for index in range(len(row)):
+                if int(row[index]) == 49407:
+                    position = index
                     break
+            if position is None:
+                raise ValueError(
+                    f'sample {row_index} has no EOT token (49407); pass tokens from '
+                    'PreprocessText.encode, which always appends EOT and keeps it at position 76 '
+                    'when the text is truncated.')
+            eot_positions.append(position)
 
         # Step 5: Slice one EOT vector per sample, then stack; [B,512]. [TODO-07]
         output = np.stack([x[i, eot_positions[i]] for i in range(x.shape[0])])

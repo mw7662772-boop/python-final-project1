@@ -1,5 +1,6 @@
 import json
 import math
+import os
 from pathlib import Path
 import numpy as np
 from preprocess_image import PreprocessImage
@@ -8,14 +9,33 @@ from image_encoder import ImageEncoder
 from text_encoder import TextEncoder
 
 
+def parse_metadata(value):
+    """Decode the checkpoint metadata whether npz stored str, bytes or a 0-d array."""
+    if isinstance(value, np.ndarray):
+        value = value.item()
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        value = bytes(value).decode('utf-8')
+    if not isinstance(value, str):
+        raise TypeError(f'Unsupported metadata type in checkpoint: {type(value).__name__}')
+    return json.loads(value)
+
+
 class CLIP:
     def __init__(self, path=None):
         """Provided: Load only the fine-tuned OpenCLIP parameters and original BPE."""
         if path is None:
+            path = os.environ.get('OPENCLIP_WEIGHTS')
+        if path is None:
             path = Path(__file__).resolve().parent / 'openclip.npz'
+        path = Path(path)
+        if not path.is_file():
+            raise FileNotFoundError(
+                f'model weights not found: {path}\n'
+                'Run "python fetch_weights.py" to download openclip.npz (~585 MB), '
+                'or pass --weights PATH / set OPENCLIP_WEIGHTS.')
         self.weights = {}
         with np.load(path, allow_pickle=False) as data:
-            self.metadata = json.loads(str(data['metadata']))
+            self.metadata = parse_metadata(data['metadata'])
             merges = data['bpe_merges'].tolist()
             for key in data.files:
                 if key not in ('metadata', 'format_version', 'bpe_merges'):

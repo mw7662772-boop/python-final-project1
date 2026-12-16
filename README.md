@@ -1,71 +1,106 @@
-# NumPy OpenCLIP — Student Lab
+# NumPy OpenCLIP — Fine-Tuned ViT-B/32 Image–Text Retrieval
 
-Complete the real fine-tuned ViT-B-32 using elementary NumPy. Exercise locations, numbers and selected Step positions match `szu-python/lab.md`: **nine exercises with 45 step blanks**, rather than entire missing functions. 183/249 executable lines (73.5%) are provided; 66/249 (26.5%) are withheld. Detailed answers and teaching explanations are in [../lab.md](../lab.md).
+A complete, from-scratch NumPy implementation of a fine-tuned OpenCLIP ViT-B/32 model. It encodes images and text into a shared 512-dimensional space, computes the symmetric CLIP contrastive loss, and ranks gallery candidates for text→image and image→text retrieval. Only NumPy (math) and Pillow (image I/O) are needed at runtime; the BPE tokenizer, encoders, loss and retrieval code use elementary NumPy plus the Python standard library — no PyTorch, `open_clip`, SciPy, regex or ftfy.
 
-The release contains exactly six Python files:
+## Quick start
 
-| File | Purpose | Exercises |
-| --- | --- | --- |
-| preprocess_image.py | PIL resize/crop, pixel normalization and tensor layout | Fully provided |
-| preprocess_text.py | Original BPE, caption+headline, token IDs and padding | Fully provided |
-| image_encoder.py | Patches, multi-head attention, residual blocks and image encoding | TODO-01 to TODO-06 |
-| text_encoder.py | Word/position embeddings, causal attention and EOT pooling | TODO-07 |
-| clip.py | Loading, cosine similarity, symmetric CLIP loss and ranking | TODO-08 to TODO-09 |
-| test.py | Reference checks and arbitrary text/image retrieval | Fully provided |
-
-| Exercise | File and method | Answer lines | Focus |
-| --- | --- | ---: | --- |
-| TODO-01 | image_encoder.py · ImageEncoder.patchify | 3 | Patch axes and pixel order |
-| TODO-02 | image_encoder.py · MultiHeadAttention.split_heads | 2 | Head splitting |
-| TODO-03 | image_encoder.py · MultiHeadAttention.__call__ | 16 | Q/K/V, scaled scores and stable softmax |
-| TODO-04 | image_encoder.py · TransformerBlock.__call__ | 8 | Pre-norm and two residual paths |
-| TODO-05 | image_encoder.py · ImageEncoder.embed | 3 | Patch projection, CLS and positions |
-| TODO-06 | image_encoder.py · ImageEncoder.__call__ | 10 | Twelve layers, CLS pooling and image normalization |
-| TODO-07 | text_encoder.py · TextEncoder.__call__ | 13 | Causal layers, EOT pooling and projection |
-| TODO-08 | clip.py · CLIP.similarity | 1 | Bidirectional cosine matrix |
-| TODO-09 | clip.py · CLIP.contrastive_loss | 10 | Symmetric CLIP objective |
-
-Only `[TODO-XX]` steps need answers. Replace each `raise NotImplementedError("TODO-XX Step N")` with the calculation described by the adjacent English comment. Keep the provided steps and calling structure. Shapes, axes and weight-transpose rules are documented beside each blank. Preprocessing, LayerNorm, ordinary GELU, causal masking, word embeddings, text L2 normalization, weight loading, sorting and tests are already complete.
-
-Use elementary NumPy: array, reshape, transpose, tile, concatenate, stack, mean/sum/max, sqrt/exp, matrix multiplication and indexing, plus basic Python loops and lists. math.log and the provided math.erf GELU are Python standard-library functions. Do not call PyTorch, open_clip, SciPy, regex, ftfy or advanced NumPy model helpers.
-
-Inputs are `[B,3,224,224]` images and `[B,77]` BPE IDs; both towers return normalized `[B,512]`. The visual tower has 12 layers, width 768, 12 heads and MLP width 3072; text has 12 layers, width 512, 8 heads and MLP width 2048. Head dimension is 64. Linear weights are `[out,in]` and need `.T`; final visual.proj/text_projection are `[in,out]` and do not. Use causal=True on text; the real checkpoint has no padding-key mask. Locate the first EOT=49407. Text normalization is provided to avoid repeating the image-normalization exercise.
-
-`openclip.npz` contains the single fine-tuned 151,277,313-parameter FP32 model and original BPE merges. No model configuration or pretrained-model selection is needed. Model math uses NumPy, Pillow handles image I/O, and standard-library modules handle text and files. This directory contains inference and objective exercises; actual fine-tuning is in the teacher project.
-
-```powershell
-cd C:\Users\Fanfy\Desktop\fylab\szu_python_openclip\openclip_student
-python test.py
+```bash
+git clone https://github.com/mw7662772-boop/python-final-project1.git
+cd python-final-project1
+python -m pip install -r requirements.txt
+python fetch_weights.py      # downloads openclip.npz (~585 MiB) and verifies its SHA-256
 python test.py --check
-python test.py --text "a person riding a bicycle"
-python test.py --image "C:\path\to\photo.jpg"
-python test.py --interactive
-python test.py --text "a basketball player" --output results
 ```
 
-Unfinished code reports the first missing step. After completion, `python test.py` starts continuous interaction: type plain text or paste an image path. Text returns only one best image path; an image returns only the best caption and headline. The model/gallery loads once. Enter `q` to exit; `text:...` and `image:...` also work. `--output` exports this single result. The default gallery contains ten curated local pairs.
+`fetch_weights.py` stores the checkpoint as `./openclip.npz` and checks both its byte size and SHA-256. A successful `--check` ends with:
 
-`python test.py --check` calculates its own features, checks reference tokens/embeddings and the objective, then runs five text-to-image and five image-to-text cases.
-
-`data.csv` preserves all 20,000 source records. `demo_data` holds images, texts, source URLs, cases and independent references. These ten selected successes validate code, not overall accuracy.
-
-## Restore demo data
-
-Keep `demo_data/data.csv` and `demo_data/rebuild.py`. Restore images, cases and independent reference with:
-
-```powershell
-python demo_data/rebuild.py
+```text
+PASS: image/text embeddings agree with teacher FP32 reference
+PASS: symmetric CLIP loss = 1.2921942248535493e-05
+T2I-01 PASS ...
+...
+I2T-05 PASS ...
+Passed 10/10 curated examples; 10 candidates; this is not dataset accuracy.
 ```
 
-An existing restored dataset can be used with `--source-root "C:\path\to\datasets"`. The reference comes from the teacher file, not the unfinished student code. See [demo_data/README.md](demo_data/README.md).
+## Usage
 
-## Restore the complete dataset
+| Command | What it does |
+| --- | --- |
+| `python test.py` / `python test.py --interactive` | continuous prompt: type text or paste an image path, `q` exits |
+| `python test.py --text "a person riding a bicycle"` | print the best matching image path |
+| `python test.py --image path/to/photo.jpg` | print the best matching caption and headline |
+| `python test.py --check` | reference token/embedding/loss checks plus five text→image and five image→text cases |
+| `python test.py --text "..." --output results` | export the retrieved image, caption and `results.json` |
+| `python test.py --weights PATH` | use a checkpoint outside the repository (or set `OPENCLIP_WEIGHTS`) |
 
-The shared datasets directory keeps only its source CSV and Python recovery script:
+The demo gallery contains ten curated pairs; `test.py` loads the model and the gallery once per run.
 
-```powershell
-python ../datasets/rebuild.py
+## Repository layout
+
+| Path | Purpose |
+| --- | --- |
+| `clip.py` | checkpoint loading, cosine similarity matrix, symmetric CLIP loss, stable ranking |
+| `image_encoder.py` | 32×32 patch embedding (49 patches), 12-layer width-768 / 12-head Transformer, CLS pooling, projection and L2 normalization |
+| `text_encoder.py` | token/position embeddings, 12-layer width-512 / 8-head causal Transformer, EOT pooling, projection and L2 normalization |
+| `preprocess_image.py` | shortest-edge bicubic resize, 224 center crop, OpenCLIP normalization, NCHW layout |
+| `preprocess_text.py` | original 49,408-token byte-level BPE, caption + headline, SOT/EOT, padding/truncation to 77 tokens |
+| `test.py` | CLI, reference checks, retrieval, interactive mode and export |
+| `fetch_weights.py` | downloads `openclip.npz` from the GitHub Release and verifies size and SHA-256 |
+| `demo_data/` | ten demo images, `cases.json`, teacher reference `reference.npz`, `rebuild.py` |
+| `data.csv` | 20,000 source records (article id, headline, caption, URLs, image path, SHA-256) |
+| `requirements.txt` | `numpy>=1.24`, `Pillow>=9.1` |
+
+## Data and checkpoint
+
+| Asset | Size | Availability |
+| --- | --- | --- |
+| `openclip.npz` | 585 MiB (613,030,292 bytes) | GitHub Release `v1.0` asset, fetched by `fetch_weights.py`; SHA-256 `462e438871d75a33e1d98ad7c02101d1e6b31476214167fc79747f4030a964bd` |
+| `demo_data/` | 484 KiB | committed to this repository |
+| `data.csv` | 23 MiB | committed to this repository |
+| 20,000 source images, `datasets/sources.csv`, teacher `gallery.npz` | — | not distributed; needed only for `--full-gallery` |
+
+The checkpoint holds the single fine-tuned 151,277,313-parameter FP32 ViT-B/32 model plus the original BPE merges; no model configuration or pretrained-model selection is required. `demo_data/reference.npz` is an independent FP32 reference from the teacher PyTorch model. `demo_data/README.md` documents the selection and how to verify or rebuild the demo files against `data.csv`:
+
+```bash
+python demo_data/rebuild.py --verify-only
+```
+
+## Implementation notes
+
+- **Shapes.** Inputs are `[B,3,224,224]` images and `[B,77]` token IDs; both towers return unit-length `[B,512]`. Visual tower: 12 layers, width 768, 12 heads, MLP 3072. Text tower: 12 layers, width 512, 8 heads, MLP 2048. Head dimension is 64.
+- **Weight orientation.** Linear weights are `[out,in]` and are multiplied as `x @ W.T`; the final `visual.proj` and `text_projection` are `[in,out]` and are not transposed.
+- **Attention.** Text layers use `causal=True` with no padding-key mask, matching the real checkpoint; a query at position `i` can only attend to keys `0..i`, so PAD tokens after EOT never affect the pooled vector.
+- **EOT pooling.** The first `EOT=49407` token is located per sample. `PreprocessText.encode` always appends EOT and keeps it at position 76 when the text is truncated to 77 tokens. `TextEncoder.__call__` validates the `[B,77]` shape and raises a `ValueError` naming the sample if EOT is missing, instead of indexing out of range.
+- **Exact GELU.** OpenCLIP's exact `0.5*x*(1+erf(x/sqrt(2)))` is kept. Because `math.erf` is scalar, the flattened tensor is converted once to float64 Python floats, pre-divided by `sqrt(2)` and evaluated with `map`/`np.fromiter`; results are bit-identical to the element-by-element loop and about 2.5× faster. The erf evaluation remains the main CPU hotspot.
+- **Metadata decoding.** `parse_metadata` accepts the checkpoint metadata stored as a Unicode scalar, `bytes`, a 0-d array or a memoryview, so a re-saved checkpoint with byte metadata still loads.
+- **Missing assets.** A missing `openclip.npz` raises a `FileNotFoundError` telling you to run `fetch_weights.py` (or pass `--weights` / set `OPENCLIP_WEIGHTS`). Missing demo files point to `git checkout -- demo_data` or `demo_data/rebuild.py`.
+- **Ranking.** `CLIP.rank` uses Python's stable sort on descending scores, so ties keep the original gallery order.
+
+## Optional: full 20,000-candidate gallery
+
+`--full-gallery` searches the full dataset instead of the ten-image demo gallery. It depends on teacher artifacts that are **not** part of this repository and expects them next to the repository root:
+
+```text
+../datasets/sources.csv                 # 20,000 caption/headline/image_path rows
+../datasets/raw/images/...              # the 20,000 images
+../openclip_teacher/runs/current/gallery.npz   # image_embeddings [20000,512], text_embeddings [20000,512]
+```
+
+Run it as:
+
+```bash
 python test.py --full-gallery --text "a person riding a bicycle"
 ```
 
-This creates raw/images and processed/all.csv; full-gallery mode then searches the 20,000 candidates using matching teacher features. Fine-tuning records and code are in `openclip_teacher`.
+When these files are absent, `test.py` exits immediately with a message listing the missing paths, and the default demo flow keeps working. Because the full-gallery features come from the teacher model, their accuracy is the teacher model's; the demo flow is the part this repository verifies end to end.
+
+## Requirements and performance
+
+- Python 3.9+ (tested with 3.13), `numpy>=1.24` (tested with 2.5.5), `Pillow>=9.1` (tested with 13.0.0; needed for `Image.Resampling.BICUBIC`).
+- On a desktop CPU with `OPENBLAS_NUM_THREADS=4`: roughly 1.4 s per image and 1.0 s per text; `python test.py --check` (model load + ten images + ten texts + checks) takes about 11 s.
+- Only `numpy`, `Pillow` and the standard library are imported; there is no GPU or deep-learning framework code path.
+
+## Provenance
+
+`data.csv` records 20,000 N24News / The New York Times article metadata rows (headlines, captions, source URLs, image paths and SHA-256 hashes). The ten demo pairs are a subset of those rows and are curated successes of the fine-tuned model, not a dataset accuracy estimate. The model is a fine-tuned OpenCLIP ViT-B/32 checkpoint.
